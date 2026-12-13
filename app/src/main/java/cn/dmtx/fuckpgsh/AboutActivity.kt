@@ -41,7 +41,10 @@ class AboutActivity : Activity() {
 
     private fun LinearLayout.card(title: String, symbol: String, body: LinearLayout.() -> Unit) {
         val panel = stack()
-        panel.background = Lens(panel, 26, .77f)
+        panel.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(android.graphics.Color.WHITE)
+            cornerRadius = dp(16).toFloat()
+        }
         panel.setPadding(dp(21), dp(20), dp(21), dp(22))
         val row = stack(true)
         row.add(Glyph(this@AboutActivity, symbol, blue), 21, 21)
@@ -64,7 +67,7 @@ class AboutActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
 
         val root = FrameLayout(this)
-        root.addView(Sea(this))
+        root.setBackgroundColor(pageColor)
         val bounds = FrameLayout(this)
         root.addView(bounds)
         val column = stack()
@@ -81,7 +84,7 @@ class AboutActivity : Activity() {
         val bar = stack(true)
         bar.setPadding(dp(20), dp(8), dp(20), dp(6))
         val back = stack()
-        back.background = Lens(back, 24, .54f)
+        back.glass()
         back.add(Glyph(this, "返回", ink), 22, 22)
         back.contentDescription = "返回"
         back.isFocusable = true
@@ -139,7 +142,7 @@ class AboutActivity : Activity() {
     }
 
     private fun showAbout(body: LinearLayout) = with(body) {
-        add(Drop(this@AboutActivity), h = 112, gap = 4)
+        add(android.widget.ImageView(this@AboutActivity).apply { setImageResource(R.drawable.icon) }, 68, 68, 16)
         add(label(getString(R.string.about_motto), 25, 750, ink, true), gap = 4)
         add(label("v" + BuildConfig.VERSION_NAME, 14, 550, muted, true), gap = 5)
         card("开发初衷", "收藏") {

@@ -1,7 +1,10 @@
 package cn.dmtx.fuckpgsh
 
 import android.app.*
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.*
@@ -22,6 +25,10 @@ class MainActivity:Activity(){
     private val vault by lazy { Vault(applicationContext) }
     private var state=JSONObject()
     private val token get()=state.field("session")
+    private val expired get()=state.has("reauth")
+    private var promptLogin=false
+    private var recentError=""
+    private var checkingAccount=false
     private val api get()=Platform(token)
     private val pending get()=state.optJSONObject("pending")
     private val recents get()=state.optJSONArray("recent")?.objects()?.map { Device.from(it) }.orEmpty()
@@ -29,6 +36,8 @@ class MainActivity:Activity(){
     private val favorites get()=state.optJSONObject("favorites") ?: JSONObject()
     private lateinit var root:FrameLayout
     private lateinit var surface:FrameLayout
+    private lateinit var pages:GlassScene
+    private lateinit var navigation:LiquidTabs
     private lateinit var content:LinearLayout
     private var busy=false
     private var frozen=false
@@ -61,7 +70,7 @@ class MainActivity:Activity(){
     private var updateDialog:Dialog?=null
     private var lastCheck:Long?=null
     private var available:Release?=null
-    private val tabs=listOf("首页","订单","我的")
+    private val tabs=listOf("主页","订单","我的")
     private fun tip(msg:String)=Toast.makeText(this,msg,Toast.LENGTH_LONG).show()
     private fun save(key:String,value:Any?){
         val next=JSONObject(state.toString()).put(key,value)
@@ -72,7 +81,7 @@ class MainActivity:Activity(){
         super.onCreate(s)
         window.setDecorFitsSystemWindows(false)
         root=FrameLayout(this)
-        root.addView(Sea(this))
+        root.setBackgroundColor(pageColor)
         surface=FrameLayout(this)
         root.addView(surface)
         setContentView(root)
@@ -82,10 +91,18 @@ class MainActivity:Activity(){
             ins
         }
         tab=s?.getInt("tab") ?: 0
+        pages=GlassScene(this)
+        pages.addOnLayoutChangeListener { view,_,_,_,_,_,_,_,_ ->
+            val inset=((view.width-dp(540))/2).coerceAtLeast(0)
+            view.setPadding(inset,0,inset,0)
+        }
+        surface.addView(pages)
+        navigation=createNavigation()
 
         try { state=vault.load() } catch(_:Exception) { frozen=true }
         render()
-        if(!frozen && token.isNotEmpty() && pending==null && recents.isEmpty() && s==null) refresh()
+        promptLogin=expired
+        if(!frozen && token.isNotEmpty() && pending==null && s==null) checkSavedSession()
     }
     override fun onSaveInstanceState(out:Bundle) {
         out.putInt("tab",tab)
@@ -97,6 +114,7 @@ class MainActivity:Activity(){
         if(!busy && !frozen) {
             runCatching { state=vault.load() }.onFailure { frozen=true }
             render()
+            if(promptLogin && expired && !frozen)login()
             schedule()
             if(pending==null) updateHistory()
         }
@@ -105,11 +123,55 @@ class MainActivity:Activity(){
     override fun onDestroy(){ dialog?.dismiss();ui.removeCallbacks(poll);ui.removeCallbacks(tick);super.onDestroy() }
     private fun schedule(delay:Long=3000){
         ui.removeCallbacks(poll)
-        if(active && pending?.field("phase") in setOf("running","settling","detail","lookup","unknown"))
+        if(active && token.isNotEmpty() && pending?.field("phase") in setOf("running","settling","detail","lookup","unknown"))
             ui.postDelayed(poll,delay)
     }
+    private fun expireSession(error:Notice,previous:String) {
+        if(previous.isBlank() || token!=previous || isDestroyed || isFinishing)return
+        if(vault.load().field("session")!=previous)return
+        val next=JSONObject(state.toString()).put("reauth",error.reason)
+        next.remove("session")
+        vault.save(next)
+        state=next
+        queued=null
+        recentError=""
+        checkedHistory=false
+        ui.removeCallbacks(poll)
+        close()
+        render()
+        promptLogin=true
+        if(active)login()
+    }
+
+    // A failed read-only startup check must not clear a valid session or the cache.
+    private fun checkSavedSession(){
+        val previous=token
+        checkingAccount=true
+        jobs.execute {
+            val result=runCatching { Platform(previous).recent() }
+            ui.post {
+                checkingAccount=false
+                if(isDestroyed || isFinishing || frozen || previous!=token || pending!=null || busy)return@post
+                try {
+                    val error=result.exceptionOrNull()
+                    if(error is Notice && error.expired){
+                        expireSession(error,previous)
+                        return@post
+                    }
+                    result.fold({list ->
+                        save("recent",JSONArray(list.map{it.json()}))
+                        recentError=""
+                    },{ recentError=(it as? Notice)?.reason ?: "同步最近设备失败，请检查网络后刷新。" })
+                    if(tab==0)render()
+                    if(active && error==null)updateHistory()
+                } catch(_:Exception) { frozen=true;render() }
+            }
+        }
+    }
+
     private fun <T> task(label:String,work:()->T,failed:((Throwable)->Unit)?=null,done:(T)->Unit){
         if(busy || frozen)return
+        val previous=token
         busy=true
         if(label.isNotBlank()) {
             requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -122,10 +184,20 @@ class MainActivity:Activity(){
                 if(isDestroyed||isFinishing)return@post
                 try {
                     result.fold({done(it)},{
+                        if(it is Notice && it.expired && previous.isNotEmpty()){
+                            expireSession(it,previous)
+                            return@fold
+                        }
                         if(failed!=null){ failed(it);return@fold }
                         render()
                         val msg=(it as? Notice)?.reason ?: if(pending!=null) "订单状态待核实，请勿重复启动" else "请求失败，请检查网络或使用胖乖生活核实"
-                        tip(msg)
+                        if(active && label.isNotBlank() && it is Notice){
+                            val caution=if(pending!=null)"\n请先在设备和胖乖生活核实，切勿重复启动。" else ""
+                            sheet("操作未完成",msg+caution){
+                                button("知道了"){close()}
+                                button("反馈问题",primary=false){feedback()}
+                            }
+                        }else tip(msg)
                     })
                 } catch(_:Exception) {
                     frozen=true;render()
@@ -166,7 +238,7 @@ class MainActivity:Activity(){
         val b=box(true)
         b.background=if(primary) rounded(0xff159eff.toInt(),0xff075ff5.toInt(),0xff254ce8.toInt(),r=34).apply {
             setStroke(dp(1),0x93ffffff.toInt())
-        } else Lens(b,34,.62f)
+        } else Lens(b)
         if(primary){b.elevation=dp(7).toFloat();b.outlineSpotShadowColor=0xff196cf6.toInt()}
         if(icon.isNotEmpty()){
             b.place(Glyph(this@MainActivity,icon,color),23,23)
@@ -178,66 +250,59 @@ class MainActivity:Activity(){
     }
     private fun card(top:Int=12,body:LinearLayout.()->Unit) {
         val v=box()
-        v.background=Lens(v,27,.59f)
-        v.setPadding(dp(20),dp(19),dp(20),dp(19))
+        v.background=rounded(Color.WHITE,Color.WHITE,r=16)
+        v.setPadding(dp(17),dp(5),dp(15),dp(5))
         v.body()
         content.place(v,top=top)
     }
     private fun section(title:String,action:String="",click:()->Unit={}){
         val b=box(true)
-        b.place(text(title,19,true),0,WRAP,0,1f)
-        if(action.isNotEmpty()) b.place(text(action,14,true,blue,true).apply { touch(click);minWidth=dp(52) },WRAP,46)
-        content.place(b,h=46,top=18)
+        b.setPadding(dp(5),0,0,0)
+        b.place(text(title,15,false,muted).apply { isAccessibilityHeading=true },0,WRAP,0,1f)
+        if(action.isNotEmpty()){
+            val refresh=box()
+            refresh.contentDescription=action
+            refresh.place(Glyph(this,"刷新",ink),21,21)
+            refresh.touch(click)
+            b.place(refresh,48,48)
+        }
+        content.place(b,h=48,top=6)
     }
-    private fun LinearLayout.line(s:String,small:String,kind:String,click:(()->Unit)?=null):TextView{
+    private fun LinearLayout.line(s:String,small:String,kind:String,end:String="",click:(()->Unit)?=null):TextView{
         val row=box(true)
-        val badge=box()
-        badge.background=rounded(0xc5ffffff.toInt(),0x80e9f7ff.toInt(),r=17)
-        badge.place(Glyph(this@MainActivity,kind,blue),24,24)
-        row.place(badge,48,48)
+        row.minimumHeight=dp(66)
+        row.setPadding(0,dp(9),0,dp(9))
+        row.place(Glyph(this@MainActivity,kind,ink),23,23)
         val words=box()
-        words.setPadding(dp(13),0,dp(8),0)
-        words.place(text(s,16,true))
+        words.setPadding(dp(15),0,dp(8),0)
+        words.place(text(s,17).apply { typeface=Typeface.create(Typeface.DEFAULT,530,false) })
         val subtitle=text(small,13,false,muted)
-        if(small.isNotEmpty()) words.place(subtitle,top=5)
+        if(small.isNotEmpty()) words.place(subtitle,top=3)
         row.place(words,0,WRAP,0,1f)
+        if(end.isNotEmpty())row.place(text(end,14,false,muted).apply {maxWidth=dp(106)},WRAP)
         if(click!=null){
-            row.place(Glyph(this@MainActivity,"更多",muted),19,19)
+            row.place(Glyph(this@MainActivity,"更多",0xffa2a3a6.toInt()),18,18)
             row.touch(click)
         }
         place(row)
         return subtitle
     }
+
     private fun render(loading:String=""){
         if(isDestroyed)return
         updateStatus=null
         ui.removeCallbacks(tick)
         clockText=null
-        surface.removeAllViews()
-        val shell=box().apply{clipToPadding=false;clipChildren=false}
-        surface.addView(shell,FrameLayout.LayoutParams(MATCH,MATCH,Gravity.CENTER).apply{
-            width=minOf(resources.displayMetrics.widthPixels,dp(540))
-        })
-        shell.setPadding(dp(22),0,dp(22),dp(13))
+        pages.removeAllViews()
+        val shell=FrameLayout(this).apply {clipChildren=false}
+        pages.addView(shell,FrameLayout.LayoutParams(MATCH,MATCH,Gravity.CENTER))
         val scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=false}
-        content=box()
-        content.setPadding(dp(2),dp(18),dp(2),dp(22))
+        content=box().apply {clipChildren=false;clipToPadding=false}
+        content.setPadding(dp(12),dp(4),dp(12),dp(106))
         scroll.addView(content,FrameLayout.LayoutParams(MATCH,WRAP))
-        shell.place(scroll,MATCH,0,0,1f)
-        val head=box(true)
-        if(tab==0) {
-            head.place(ImageView(this).apply{setImageResource(R.drawable.icon);background=rounded(Color.WHITE,Color.WHITE,r=11);clipToOutline=true},33,33)
-            head.place(text("  "+getString(R.string.app_name),23,true).apply{letterSpacing=-.035f},0,WRAP,0,1f)
-            val login=box(true)
-            login.background=Lens(login,23)
-            login.place(Glyph(this,"我的",blue),17,17)
-            login.place(text(if(token.isEmpty())"  登录" else "  账号",14,true,blue),WRAP)
-            login.touch { if(token.isEmpty())login() else go(2) }
-            head.place(login,83,43)
-        }else{
-            head.place(text(if(tab==1)"洗浴订单" else "我的",28,true),0,WRAP,0,1f)
-        }
-        content.place(head,h=50)
+        shell.addView(scroll)
+        val title=when(tab){0->getString(R.string.app_name);1->"洗浴订单";else->"我的"}
+        content.place(text(title,21,false,ink,true).apply { isAccessibilityHeading=true },h=62)
         if(frozen)card {place(text("本地数据暂时无法读取，请在胖乖生活核对订单后重启应用。"))}
         else if(loading.isNotBlank()){
             card(42){place(ProgressBar(this@MainActivity),38,38);place(text(loading,16,true,ink,true),top=16)}
@@ -246,69 +311,160 @@ class MainActivity:Activity(){
             1 -> history()
             else -> account()
         }
-        val nav=box(true)
-        nav.background=Lens(nav,38,.38f)
-        nav.setPadding(dp(7),dp(7),dp(7),dp(7))
-        nav.elevation=dp(5).toFloat();nav.outlineSpotShadowColor=0x75477fc1
-        tabs.forEachIndexed { i,label ->
-            val color=if(i==tab)blue else muted
-            val item=box()
-            if(i==tab) item.background=rounded(0xfaffffff.toInt(),0xafffffff.toInt(),r=32)
-            item.place(Glyph(this,label,color),22,22)
-            item.place(text(label,12,i==tab,color,true),top=3)
-            item.touch{go(i)}
-            nav.place(item,0,MATCH,0,1f)
-        }
-        shell.place(nav,h=74)
+        navigation.select(tab)
     }
-    private fun go(index:Int){tab=index;render();if(index==1 && pending==null)updateHistory()}
+
+    private fun createNavigation():LiquidTabs {
+        val nav=LiquidTabs(this)
+        nav.source=pages
+        nav.onSelect={index ->
+            if(!busy && !frozen && tab!=index)go(index)
+        }
+        tabs.forEachIndexed { i,label ->
+            val item=box()
+            item.place(Glyph(this,if(i==2)"个人" else label,ink),22,22)
+            item.place(text(label,12,false,ink,true),top=2)
+            nav.addTab(item)
+        }
+        surface.addView(nav,FrameLayout.LayoutParams(WRAP,dp(90),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        return nav
+    }
+
+    private fun go(index:Int){
+        tab=index
+        render()
+        if(index==1 && pending==null)updateHistory()
+    }
+
+    private fun statusCard(){
+        val banner=FrameLayout(this).apply {
+            background=rounded(0xffe5f9e9.toInt(),0xffd8f8dc.toInt(),0xffe2fae6.toInt(),r=16)
+            clipToOutline=true
+        }
+        val width=resources.configuration.screenWidthDp
+        val mark=if(width<360 || resources.configuration.fontScale>1.2f)96 else 144
+        banner.addView(ShowerMark(this),FrameLayout.LayoutParams(dp(mark),dp(mark),
+            Gravity.BOTTOM or Gravity.END).apply {rightMargin=-dp(8);bottomMargin=dp(5)})
+        val fields=box().apply {
+            gravity=Gravity.START
+            setPadding(dp(17),dp(18),dp(mark-6),dp(21))
+            clipChildren=false
+            clipToPadding=false
+        }
+        val (title,hint)=when {
+            expired -> "登录已失效" to "请重新登录后使用"
+            token.isEmpty() -> "未登录" to "扫码后可登录"
+            checkingAccount -> "正在同步" to "正在核对登录状态"
+            recentError.isNotEmpty() -> "同步失败" to "请刷新最近设备"
+            else -> "已就绪" to "暂无进行中的订单"
+        }
+        fields.place(text(title,23,true))
+        fields.place(text(hint,15,false,0xff415c49.toInt()),top=4)
+        val scan=box(true).apply {
+            glass(0x65e6ffea,9)
+            minimumWidth=dp(168)
+            minimumHeight=dp(53)
+            setPadding(dp(14),dp(9),dp(14),dp(9))
+            place(Glyph(this@MainActivity,if(expired)"我的" else "扫码",ink),23,23)
+            place(View(this@MainActivity),9,1)
+            place(text(if(expired)"重新登录" else "扫码洗浴",17,false,ink,true),WRAP)
+            touch { if(expired)login() else scanner() }
+        }
+        fields.place(scan,WRAP,top=22)
+        banner.addView(fields,FrameLayout.LayoutParams(MATCH,WRAP))
+        content.place(banner,top=3)
+    }
+
     private fun home(){
-        val h=resources.configuration.screenHeightDp
-        val p=pending
-        if(p!=null){pendingPanel(p);return}
-        val drop=Drop(this)
-        drop.alpha=.65f
-        drop.translationY=dp(12).toFloat()
-        drop.animate().alpha(1f).translationY(0f).setDuration(420).start()
-        content.place(drop,h=(h*.286f).toInt().coerceIn(152,288),top=if(h>800)20 else 4)
-        content.place(text("扫码洗浴",30,true,ink,true))
-        content.place(text("扫描设备屏幕上的二维码",15,false,muted,true),top=8)
-        content.button("扫一扫","扫码",top=23){ scanner() }
+        pending?.let {pendingPanel(it);return}
+        statusCard()
+        if(expired)return
+        val fav=favorites
+        val recent=recents.sortedByDescending {fav.has(it.id)}
         section("最近使用",if(token.isEmpty()) "" else "刷新"){ refresh() }
-        if(token.isEmpty()){
-            card(2) { line("登录后同步设备","常用浴室，下次直接选","设备"){login()} }
-        } else if(recents.isEmpty()){
-            card(2){line("还没有使用记录","首次使用请扫描设备二维码","设备"){scanner()}}
-        } else {
-            val fav=favorites
-            recents.sortedByDescending { fav.has(it.id) }.forEach { d ->
-                card(7){line(d.name,if(fav.has(d.id)) "已收藏  ·  "+d.site.ifEmpty{"用水设备"} else d.site.ifEmpty{"用水设备"},if(fav.has(d.id))"收藏" else "设备"){choose(d)}}
+        card(0){
+            if(recentError.isNotEmpty())line("同步失败，点此重试",recentError,"刷新"){refresh()}
+            if(token.isEmpty()){
+                line("登录后同步设备","使用胖乖生活账号","设备"){login()}
+            }else if(recent.isEmpty() && recentError.isEmpty()){
+                line("暂无最近设备","扫码使用后会显示在这里","设备")
+            }else{
+                val history=orders
+                recent.forEach { d ->
+                    val site=d.site.ifEmpty { history.firstOrNull { it.field("id")==d.id }?.field("site").orEmpty() }
+                    line(d.name,site.ifEmpty{"淋浴设备"},"设备",if(fav.has(d.id))"已收藏" else ""){choose(d)}
+                }
+            }
+            if(token.isNotEmpty()){
+                line("我的收藏",if(fav.length()==0)"常用淋浴设备" else "已收藏 ${fav.length()} 台设备","星标"){
+                    sheet("我的收藏",if(fav.length()==0)"在最近使用中点开设备，即可添加收藏。" else ""){
+                        fav.keys().forEach { id ->
+                            val device=Device.from(fav.getJSONObject(id))
+                            line(device.name,device.site,"设备"){choose(device)}
+                        }
+                    }
+                }
+            }
+        }
+        section("最近订单")
+        card(0){
+            val last=orders.firstOrNull()
+            if(last==null){
+                line("暂无订单","洗浴结束后可在这里查看","订单"){go(1)}
+            }else{
+                val date=SimpleDateFormat("MM月dd日  HH:mm",Locale.CHINA).format(Date(last.optLong("time")))
+                val amount=last.field("amount")
+                val caption=if(amount.isEmpty())last.field("status") else "实付 ¥$amount"
+                line(last.field("name"),last.field("site").ifEmpty {date},"订单",caption){go(1)}
             }
         }
     }
     private fun account(){
-        card(24) { line(if(token.isEmpty()) "手机号登录" else "已登录",if(token.isEmpty()) "使用胖乖生活账号" else "登录凭证已在本机加密","我的"){ if(token.isEmpty())login() else logout() } }
-        section("我的收藏")
-        if(favorites.length()==0) card(0){place(text("点开设备即可收藏，换设备时请核对编号。",14,false,muted))}
-        else favorites.keys().forEach { id ->
-            val d=Device.from(favorites.getJSONObject(id))
-            card(6){line(d.name,d.site,"收藏"){choose(d)}}
+        card(4) {
+            when{
+                expired -> line("登录已失效","点此重新登录","我的"){ login() }
+                token.isEmpty() -> line("手机号登录","使用胖乖生活账号","我的"){ login() }
+                else -> line("已登录","登录凭证已在本机加密","我的"){ logout() }
+            }
         }
+        if(!expired)favoriteSection()
         section("关于")
         card(0){
             line(getString(R.string.about_title,getString(R.string.app_name)),getString(R.string.about_motto),"关于"){
                 startActivity(Intent(this@MainActivity,AboutActivity::class.java))
             }
-            place(View(this@MainActivity),h=18)
             updateStatus=line("检查更新",updateSummary(),"刷新"){
                 available?.let { showRelease(it) } ?: checkVersion(true)
             }
-            place(View(this@MainActivity),h=18)
             line("GitHub 仓库",REPOSITORY,"开源"){openPage(PROJECT_URL)}
+            line("问题反馈","邮箱、微信或 GitHub Issues","声明"){feedback()}
         }
         val elapsed=lastCheck?.let { SystemClock.elapsedRealtime()-it } ?: Long.MAX_VALUE
         if(pending==null && elapsed>=6*60*60*1000L)checkVersion(false)
-        if(token.isNotEmpty()) content.button("退出登录",primary=false){logout()}
+        if(token.isNotEmpty() || expired) content.button(if(expired)"清除本机记录" else "退出登录",primary=false){logout()}
+    }
+    private fun favoriteSection(){
+        section("我的收藏")
+        if(favorites.length()==0) card(0){line("暂无收藏","在最近使用中点开设备，即可收藏。","星标")}
+        else favorites.keys().forEach { id ->
+            val d=Device.from(favorites.getJSONObject(id))
+            card(6){line(d.name,d.site,"收藏"){choose(d)}}
+        }
+    }
+    private fun feedback(){
+        val mail="mbd@maobenda.com"
+        val wechat="dmtx_cn"
+        fun copy(value:String){
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("联系方式",value))
+        }
+        sheet("问题反馈","遇到问题可以通过以下方式联系大毛同学。请注明版本、操作步骤和错误码，隐去手机号、验证码和订单号。"){
+            line("邮箱",mail,"我的"){
+                try { startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:$mail"))) }
+                catch(_:android.content.ActivityNotFoundException){copy(mail);tip("未安装邮件应用，邮箱已复制")}
+            }
+            line("微信 · 点击复制",wechat,"我的"){copy(wechat)}
+            line("GitHub Issues","提交问题","开源"){openPage("$PROJECT_URL/issues/new")}
+        }
     }
     private fun updateSummary()=available?.let { "发现新版本 ${it.tag}，点击查看" }
         ?: "当前版本 v${BuildConfig.VERSION_NAME}"
@@ -359,6 +515,10 @@ class MainActivity:Activity(){
     }
     private fun history(){
         pending?.let{pendingPanel(it)}
+        if(expired){
+            if(pending==null)card {line("登录已失效","重新登录后查看订单","我的"){login()}}
+            return
+        }
         section("本机记录",if(orders.isNotEmpty() && pending==null)"刷新" else ""){updateHistory(true)}
         if(orders.isEmpty()) card(1){line("暂无订单","洗浴结束后可在这里查看","订单")}
         orders.forEach { o ->
@@ -385,7 +545,7 @@ class MainActivity:Activity(){
         val sc=ScrollView(this)
         val b=box()
         b.setPadding(dp(23),dp(22),dp(23),dp(24))
-        b.background=rounded(0xfff8fdff.toInt(),0xffe0edff.toInt(),r=32)
+        b.background=rounded(Color.WHITE,pageColor,r=24)
         val hd=box(true)
         hd.place(text(title,23,true),0,WRAP,0,1f)
         val x=box()
@@ -409,11 +569,21 @@ class MainActivity:Activity(){
     private fun logout(){
         if(pending!=null){tip("请先核实进行中的订单");return}
         sheet("退出登录","退出将清除本机的登录凭证、设备、收藏和订单记录。"){
-            button("清除并退出"){close();vault.save(JSONObject());state=JSONObject();queued=null;go(0)}
+            button("清除并退出"){
+                close();vault.save(JSONObject());state=JSONObject();queued=null
+                checkedHistory=false;recentError="";promptLogin=false;go(0)
+            }
         }
     }
     private fun login(){
-        sheet("手机号登录",if(queued!=null)"已识别设备码，登录后继续核对设备。" else "验证码由胖乖生活发送，登录凭证仅保存在本机。"){
+        promptLogin=false
+        val warning=if(pending!=null)"\n请先核对机器是否在出水。重新登录后只恢复核对，不会重复启动。" else ""
+        val hint=when {
+            expired -> state.field("reauth")+warning
+            queued!=null -> "已识别设备码，登录后继续核对设备。"
+            else -> "验证码由胖乖生活发送，登录凭证仅保存在本机。"
+        }
+        sheet(if(expired)"重新登录" else "手机号登录",hint){
             fun input(hint:String,type:Int):EditText=EditText(this@MainActivity).apply{
                 this.hint=hint;inputType=type;isSingleLine=true;textSize=17f
                 setTextColor(ink);setHintTextColor(muted);setPadding(dp(16),0,dp(12),0)
@@ -427,10 +597,26 @@ class MainActivity:Activity(){
             val send=text("获取验证码",14,true,blue,true)
             row.place(send,112,55)
             place(row,top=10)
-            fun valid()=mobile.text.toString().matches(Regex("1[0-9]{10}"))
+            val owner=state.field("owner")
+            val confirmOriginal=if(expired && owner.isEmpty() &&
+                (pending!=null || favorites.length()>0 || orders.isNotEmpty())){
+                CheckBox(this@MainActivity).apply {
+                    text="确认使用原账号恢复本机收藏与订单"
+                    setTextColor(ink)
+                    place(this,top=10)
+                }
+            }else null
+            fun valid():Boolean {
+                val phone=mobile.text.toString()
+                if(!phone.matches(Regex("1[0-9]{10}"))){tip("请填写 11 位手机号");return false}
+                if(expired && owner.isNotEmpty() && owner!=accountKey(phone)){
+                    tip("请使用原手机号恢复本机记录。");return false
+                }
+                return true
+            }
             dialog?.setOnCancelListener { queued=null }
             send.touch{
-                if(!valid()){tip("请填写 11 位手机号");return@touch}
+                if(!valid())return@touch
                 if(SystemClock.elapsedRealtime()-lastSMS<60000 && lastSMS>0){tip("请稍后再试");return@touch}
                 val phone=mobile.text.toString()
                 send.text="发送中"
@@ -448,19 +634,37 @@ class MainActivity:Activity(){
                 }
             }
             button("登录",top=20){
-                if(!valid() || !pin.text.toString().matches(Regex("[0-9]{4,8}"))){tip("请检查手机号和验证码");return@button}
+                if(!valid())return@button
+                if(confirmOriginal?.isChecked==false){tip("请确认使用原账号");return@button}
+                if(!pin.text.toString().matches(Regex("[0-9]{4,8}"))){tip("请检查验证码");return@button}
                 val phone=mobile.text.toString();val code=pin.text.toString()
                 close()
                 task("正在登录",{Platform().login(phone,code)}) {
-                    save("session",it);tab=0
+                    val next=JSONObject(state.toString()).put("session",it).put("owner",accountKey(phone))
+                    if(expired)next.remove("recent")
+                    next.remove("reauth")
+                    vault.save(next);state=next;tab=0
+                    recentError="";checkedHistory=false
                     val sn=queued;queued=null
-                    if(sn==null)refresh() else resolve(sn)
+                    when {
+                        pending!=null -> {render();schedule(500)}
+                        sn==null -> refresh()
+                        else -> resolve(sn)
+                    }
                 }
             }
         }
     }
+    private fun accountKey(phone:String)=android.util.Base64.encodeToString(
+        java.security.MessageDigest.getInstance("SHA-256").digest(phone.toByteArray()),android.util.Base64.NO_WRAP)
+
     private fun refresh(){
-        task("正在同步最近设备",{api.recent()}) { list ->
+        if(token.isEmpty()){login();return}
+        task("正在同步最近设备",{api.recent()},failed={
+            recentError=(it as? Notice)?.reason ?: "同步最近设备失败，请检查网络后刷新。"
+            render()
+        }) { list ->
+            recentError=""
             save("recent",JSONArray(list.map{it.json()}));render()
         }
     }
@@ -477,6 +681,7 @@ class MainActivity:Activity(){
         task("正在核对扫码设备",{api.inspect(api.scan(sn))}) {render();confirm(it)}
     }
     private fun choose(d:Device){
+        if(token.isEmpty()){queued=null;login();return}
         if(pending!=null){go(0);return}
         sheet(d.name,d.site.ifBlank { "最近使用的设备" }){
             button("核对设备"){close();task("正在读取设备信息",{api.inspect(d)}){render();confirm(it)}}
@@ -525,7 +730,8 @@ class MainActivity:Activity(){
                 else -> "请在设备上核对是否已结束，避免重复启动。"
             }
             place(text(note,14,false,muted,true),top=16)
-            button("刷新状态","刷新",top=18){recover(true)}
+            if(expired)button("重新登录并核对","我的",top=18){login()}
+            else button("刷新状态","刷新",top=18){recover(true)}
             button("未用水，退出本次",primary=false){leave(o,true)}
             place(text("设备已结束，稍后核对账单",14,true,muted,true).apply {
                 touch {leave(o,false)}
@@ -567,6 +773,7 @@ class MainActivity:Activity(){
         }
     }
     private fun recover(manual:Boolean=false){
+        if(token.isEmpty())return
         val o=pending ?: return
         ui.removeCallbacks(poll)
         if(o.field("phase")!="running"){
@@ -670,7 +877,7 @@ class MainActivity:Activity(){
     }
     // Historical refresh is read-only. It never starts water or submits settlement.
     private fun updateHistory(force:Boolean=false){
-        if(frozen || busy || token.isBlank() || pending!=null || (checkedHistory && !force))return
+        if(frozen || busy || checkingAccount || token.isBlank() || pending!=null || (checkedHistory && !force))return
         val rows=orders.filter { it.field("orderNo").isNotEmpty() &&
             (force || (it.field("orderId").isNotBlank() && (it.field("amount").isBlank() || !it.has("durationMs"))))
         }.take(if(force)8 else 3)
@@ -679,11 +886,24 @@ class MainActivity:Activity(){
         val client=api
         val previous=token
         jobs.execute {
-            val updates=rows.mapNotNull { row ->
-                runCatching { client.detail(row) }.getOrNull()
-            }.associateBy { it.field("time") }
+            var failure:Notice?=null
+            val updates=mutableMapOf<String,JSONObject>()
+            for(row in rows){
+                try {
+                    val fresh=client.detail(row)
+                    updates[fresh.field("time")]=fresh
+                }catch(e:Notice){
+                    failure=e
+                    if(e.expired)break
+                }catch(_:Exception){ /* A missing receipt does not invalidate a session. */ }
+            }
             ui.post {
                 if(isDestroyed || isFinishing || frozen || token!=previous)return@post
+                val error=failure
+                if(error?.expired==true && !busy && pending==null){
+                    try { expireSession(error,previous) } catch(_:Exception) { frozen=true;render() }
+                    return@post
+                }
                 if(updates.isNotEmpty() && pending==null){
                     try {
                         save("orders",JSONArray(orders.map { old ->
@@ -693,10 +913,10 @@ class MainActivity:Activity(){
                                 fresh.field("status").contains("待核实"))old
                             else fresh
                         }))
-                        if(tab==1 && !busy && dialog==null)render()
+                        if((tab==1 || tab==0) && !busy && dialog?.isShowing!=true)render()
                     } catch(_:Exception){tip("未能保存订单，请稍后刷新")}
                 }
-                if(force)tip(if(updates.isEmpty())"暂未查到可更新的账单" else "已更新可查询的订单")
+                if(force)tip(error?.reason ?: if(updates.isEmpty())"暂未查到可更新的账单" else "已更新可查询的订单")
             }
         }
     }

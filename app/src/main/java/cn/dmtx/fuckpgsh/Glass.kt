@@ -7,79 +7,88 @@ import android.view.View
 import kotlin.math.*
 
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
-val ink = 0xff112d50.toInt()
-val muted = 0xff496480.toInt()
-val blue = 0xff005fea.toInt()
+val ink = 0xff121315.toInt()
+val muted = 0xff68696c.toInt()
+val blue = 0xff2375ef.toInt()
+val pageColor = 0xfff6f6f7.toInt()
 
-// A shared procedural background is sampled again through the rounded lens edges.
-private const val WATER = """
-uniform float2 viewport;
-uniform float2 origin;
+// Rounded signed distance and surface normals give the transparent lip a
+// shaded inner edge, directional specular reflections and a fine white rim.
+private const val GLASS = """
 uniform float2 size;
-uniform float radius;
-uniform float tint;
-uniform float phase;
-float3 water(float2 p) {
-    float2 uv = p / viewport;
-    float x = uv.x, y = uv.y;
-    float3 ice = float3(.92,.968,1.);
-    float3 col = mix(ice, float3(.61,.88,1.),smoothstep(.06,.55,y));
-    col = mix(col, float3(.79,.81,1.), smoothstep(.38,1.,x+.23*cos(y*13.)));
-    col = mix(col, float3(.90,.953,1.),smoothstep(.57,.94,y));
-    float k = y - .44 + .055*sin(4.7*x-1.4+phase) + .032*x;
-    col = mix(col,float3(.01,.59,.99),.44*exp(-abs(k)*13.));
-    float w = y - .447 + .073*sin(x*3.9-2.15+phase) + .032*x;
-    col += float3(.19,.125,.06)*exp(-abs(w)*111.);
-    col += float3(.20,.14,.055)*exp(-abs(k)*98.);
-    col += float3(.15,.11,.05)*exp(-abs(k+.024*sin(5.*x))*240.);
-    col += float3(.17,.13,.07)*exp(-abs(w-.035*sin(4.1*x))*250.);
-    col += float3(.035,.047,.05)*cos(16.*k);
-    return min(col,float3(1.));
-}
+uniform float density;
+uniform float4 tint;
 half4 main(float2 p) {
-    if(radius < .5) return half4(water(p),1.);
-    float2 v = p - size*.5;
-    float2 q = abs(v) - size*.5 + radius;
-    float d = radius - length(max(q,float2(0.))) - min(max(q.x,q.y),0.);
-    float2 n = normalize(max(q,float2(.01))) * sign(v);
-    float lip = exp(-max(0.,d)*15./radius);
-    float2 s = origin + p - n*lip*radius*.82;
-    float3 c = mix(water(s),float3(1.),tint);
-    c += .16*max(0.,-n.y*.77-n.x*.44)*exp(-d*3./radius);
-    c -= float3(.11,.075,.035)*lip;
-    c += .22*exp(-abs(d-1.5)*.8);
-    return half4(c,1.);
+    float r = min(size.x, size.y)*.5;
+    float2 v = p - .5*size;
+    float2 q = abs(v) - .5*size + r;
+    float d = max(0.,r-length(max(q,float2(0.)))-min(max(q.x,q.y),0.))/density;
+    float2 n = normalize(max(q,float2(.001))) * sign(v);
+    float light = dot(n,float2(-.55,-.835));
+    float edge = exp(-abs(d-.75)*1.55);
+    float dip = exp(-abs(d-2.45)*.74);
+    float glint = pow(abs(light),5.)*exp(-abs(d-4.)*.43);
+    float f = clamp(edge*1.3 + glint*.85 + .25*exp(-d*.22),0.,1.);
+    float3 base = tint.rgb - dip*(.095-.05*light) + .045*light*exp(-d*.18);
+    float a = mix(tint.a,1.,f);
+    return half4(clamp(mix(base,float3(1.),f),0.,1.)*a,a);
 }"""
 
-class Sea(ctx:Context): View(ctx) {
-    private val fx = RuntimeShader(WATER)
-    private val paint = Paint().apply { shader=fx }
-    override fun onDraw(c:Canvas) {
-        fx.setFloatUniform("viewport",width.toFloat(),height.toFloat())
-        c.drawPaint(paint)
+class Lens(view: View, color: Int = 0xb8ffffff.toInt()) : Drawable() {
+    private val fx = RuntimeShader(GLASS).apply {
+        setFloatUniform("density", view.resources.displayMetrics.density)
+        setFloatUniform("tint", Color.red(color)/255f, Color.green(color)/255f,
+            Color.blue(color)/255f, Color.alpha(color)/255f)
     }
-}
-
-class Lens(private val view: View, private val r:Int, private val tint: Float=.50f): Drawable() {
-    private val fx=RuntimeShader(WATER)
-    private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { shader=fx }
-    private val pos=IntArray(2)
-    override fun draw(c:Canvas) {
-        view.getLocationInWindow(pos)
-        val rect=RectF(bounds)
-        val rad=min(view.context.dp(r).toFloat(),min(rect.width(),rect.height())/2)
-        fx.setFloatUniform("viewport",view.rootView.width.toFloat(),view.rootView.height.toFloat())
-        fx.setFloatUniform("size",rect.width(),rect.height())
-        fx.setFloatUniform("origin",pos[0].toFloat(),pos[1].toFloat())
-        fx.setFloatUniform("radius",rad)
-        fx.setFloatUniform("tint",tint)
-        c.drawRoundRect(rect,rad,rad,p)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = fx }
+    private val rect = RectF()
+    private var radius = 0f
+    override fun onBoundsChange(bounds: Rect) {
+        rect.set(bounds)
+        radius = min(rect.width(), rect.height())/2
+        fx.setFloatUniform("size", rect.width(), rect.height())
     }
-    override fun getOutline(outline:Outline) { outline.setRoundRect(bounds,view.context.dp(r).toFloat()) }
-    override fun setAlpha(alpha:Int) { p.alpha=alpha }
-    override fun setColorFilter(filter:ColorFilter?) { p.colorFilter=filter }
+    override fun draw(c: Canvas) {
+        c.drawRoundRect(rect, radius, radius, paint)
+    }
+    override fun getOutline(outline: Outline) = outline.setRoundRect(bounds, radius)
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
     @Deprecated("Deprecated in Android")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+fun View.glass(tint: Int = 0xb8ffffff.toInt(), depth: Int = 6) {
+    background = Lens(this, tint)
+    elevation = context.dp(depth).toFloat()
+    outlineAmbientShadowColor = 0x69283d36
+    outlineSpotShadowColor = 0x85233430.toInt()
+}
+
+class ShowerMark(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xff63d574.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 7.5f
+    }
+    private val head = Path().apply {
+        moveTo(16f,49f)
+        cubicTo(16f,15f,66f,15f,66f,49f)
+        close()
+        moveTo(41f,23.5f)
+        cubicTo(41f,-8f,92f,-8f,101f,21f)
+    }
+    override fun onDraw(canvas: Canvas) {
+        canvas.scale(width/100f,height/100f)
+        canvas.rotate(25f,41f,49f)
+        canvas.drawPath(head,paint)
+        for (i in -1..1) {
+            canvas.drawLine(41f+14*i,61f,41f+15*i,67f,paint)
+            canvas.drawLine(41f+17*i,80f,41f+18*i,86f,paint)
+        }
+    }
 }
 
 // Glass droplet, caustics, suspended air bubbles and concentric surface ripples.
@@ -168,15 +177,35 @@ class Glyph(ctx:Context, val kind:String, val color:Int):View(ctx) {
                 for(i in 0..3){line(3,8,3,5,5,3,8,3);c.rotate(90f,12f,12f)}
                 line(4,12,20,12)
             }
-            "首页" -> line(3,10,12,3,21,10,21,20,15,20,15,14,9,14,9,20,3,20,3,10)
+            "主页" -> {
+                p.style=Paint.Style.FILL_AND_STROKE
+                line(3,10,12,3,21,10,21,20,15,20,15,14,9,14,9,20,3,20,3,10)
+            }
+            "个人" -> {
+                p.style=Paint.Style.FILL
+                c.drawCircle(12f,7f,5.2f,p)
+                c.drawRoundRect(2.5f,13.5f,21.5f,22f,4f,4f,p)
+            }
             "订单" -> { line(5,21,5,3,19,3,19,21,15,19,12,21,9,19,5,21);line(9,8,15,8);line(9,12,13,12) }
             "我的" -> {c.drawCircle(12f,8f,4.5f,p);c.drawArc(4f,15f,20f,27f,180f,180f,false,p)}
-            "刷新" -> {c.drawArc(4f,4f,20f,20f,-35f,296f,false,p);line(9,1,12,4,9,7)}
+            "刷新" -> {
+                repeat(2){ c.drawArc(3f,3f,21f,21f,193f,140f,false,p);line(16,8,21,8,21,3);c.rotate(180f,12f,12f) }
+            }
+            "星标" -> line(12,2,15,8,22,9,17,14,18,21,12,18,6,21,7,14,2,9,9,8,12,2)
+            "相册" -> {
+                c.drawRoundRect(2.5f,4f,21.5f,20f,3f,3f,p)
+                c.drawCircle(8f,9f,1.6f,p)
+                line(4,18,9,13,12,16,17,11,21,15)
+            }
             "收藏" -> c.drawPath(Path().apply {
                 moveTo(12f,21f);cubicTo(9f,18f,2f,14f,2f,9f);cubicTo(2f,3f,9f,2f,12f,7f)
                 cubicTo(15f,2f,22f,3f,22f,9f);cubicTo(22f,14f,15f,18f,12f,21f)
             },p)
-            "设备" -> {line(4,7,4,6,8,3,12,5);line(9,10,16,3);line(12,11,13,12);line(16,8,18,10);line(8,15,10,17);line(13,18,15,20);line(17,14,19,16)}
+            "设备" -> {
+                c.drawArc(4f,5f,20f,21f,180f,180f,false,p)
+                line(3,13,21,13);line(12,3,12,5)
+                for(x in 6..18 step 6){line(x,16,x,17);line(x,20,x,21)}
+            }
             "更多" -> line(9,6,15,12,9,18)
             "返回" -> line(15,5,8,12,15,19)
             "关于" -> {c.drawCircle(12f,12f,9f,p);line(12,11,12,16);line(12,7,12,7)}

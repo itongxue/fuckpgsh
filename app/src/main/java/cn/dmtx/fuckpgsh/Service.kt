@@ -15,8 +15,6 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
-class Notice(val reason:String):Exception(reason)
-class NoDetail:Exception()
 fun JSONObject.field(k:String) = if(isNull(k)) "" else get(k).toString().trim()
 fun JSONObject.need(k:String) = field(k).ifEmpty { throw Notice("平台缺少必要信息，请在胖乖生活核对") }
 fun JSONArray.objects() = List(length()) { getJSONObject(it) }
@@ -77,15 +75,12 @@ class Platform(private val token:String="") {
                 con.setRequestProperty("token",token);con.setRequestProperty("Authorization",token)
             }
             con.outputStream.use { it.write(data) }
-            if(con.responseCode !in 200..299) throw Notice("平台暂时不可用，请稍后核对")
+            val http=con.responseCode
+            if(http !in 200..299)PlatformError.check(path,token.isNotEmpty(),http)
             val result=JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-            // 100000 alone is ambiguous. Treat it as no readable detail, never as proof of no charge.
-            if(path=="order/detail" && result.field("code")=="100000")throw NoDetail()
-            when(result.field("code")){
-                "0","200" -> return result.opt("data") ?: JSONObject.NULL
-                "2128" -> throw Notice("有未支付订单，请先在胖乖生活处理")
-                else -> throw Notice(if(token.isEmpty()) "登录请求未通过，请核对号码、验证码或稍后重试" else "平台未接受请求，请前往胖乖生活核实登录和订单状态")
-            }
+            PlatformError.check(path,token.isNotEmpty(),http,result.field("code"),
+                result.field("msg")+" "+result.field("message"))
+            return result.opt("data") ?: JSONObject.NULL
         } finally { con.disconnect() }
     }
     fun sms(phone:String){ post("common/sms/sendCode","phone" to phone,"template" to "reg") }

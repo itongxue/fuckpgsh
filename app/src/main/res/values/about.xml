@@ -1,4 +1,6 @@
 <resources>
+    <string name="app_name" translatable="false">FuckPGSH</string>
+    <string name="about_title">关于 %1$s</string>
     <item type="id" name="about_scroll"/>
     <string name="about_motto">我只是想洗个澡。</string>
     <string name="about_reason">开发这个软件的原因很简单，就是被胖乖生活的广告恶心到了。</string>
@@ -6,8 +8,9 @@
     <string name="about_why">既然改变不了它，那就自己写一个。</string>
     <string name="about_simple">没有广告，没有套路，没有多余的功能。</string>
     <string name="about_steps">打开、扫码、洗澡，就这么简单。</string>
-    <string name="about_free">本项目坚持永久免费、开源，不植入广告，不收集用户隐私，不以盈利为目的。</string>
-    <string name="about_source">项目采用 MIT 开源协议，欢迎查阅源码、学习及参与改进。</string>
+    <string name="about_free">本应用使用 Kotlin 开发，永久免费、开源，无广告。</string>
+    <string name="about_source">项目源码采用 MIT 许可。检查更新时仅查询 GitHub 公开发布信息，不发送账号、设备编号或订单。</string>
+    <string name="about_libraries">以下组件均采用 Apache License 2.0。点击组件名称可查看源码，许可正文可离线阅读。</string>
     <string name="about_independent">本应用为个人开发的非官方第三方客户端，与胖乖生活无任何隶属关系。</string>
     <string name="about_fees">本应用不提供免费用水服务，不修改原有计费规则，所有费用及支付均由原平台处理。</string>
     <string name="about_risk">因平台接口变更、网络异常等原因，可能出现功能失效或数据异常，请自行评估使用风险，实际账单以原平台为准。</string>
@@ -16,5 +19,5 @@
     <string name="about_handover">项目源码将继续保留，欢迎有能力的同学接手。</string>
     <string name="about_goodbye">毕竟，毕业以后，我也不用在学校洗澡了。</string>
     <string name="about_wish">希望有一天，洗个澡真的只需要洗个澡。</string>
-    <string name="about_signature">Made with ❤️ by 大毛</string>
+    <string name="about_signature">Made by 大毛同学</string>
 </resources>

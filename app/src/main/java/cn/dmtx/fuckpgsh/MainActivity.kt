@@ -56,6 +56,11 @@ class MainActivity:Activity(){
     private fun elapsed(o:JSONObject)=Rules.elapsed(o.optLong("time"),o.optLong("ticks"),
         System.currentTimeMillis(),SystemClock.elapsedRealtime())
     private var checkedHistory=false
+    private var updateStatus:TextView?=null
+    private var checking=false
+    private var updateDialog:Dialog?=null
+    private var lastCheck:Long?=null
+    private var available:Release?=null
     private val tabs=listOf("首页","订单","我的")
     private fun tip(msg:String)=Toast.makeText(this,msg,Toast.LENGTH_LONG).show()
     private fun save(key:String,value:Any?){
@@ -184,7 +189,7 @@ class MainActivity:Activity(){
         if(action.isNotEmpty()) b.place(text(action,14,true,blue,true).apply { touch(click);minWidth=dp(52) },WRAP,46)
         content.place(b,h=46,top=18)
     }
-    private fun LinearLayout.line(s:String,small:String,kind:String,click:(()->Unit)?=null){
+    private fun LinearLayout.line(s:String,small:String,kind:String,click:(()->Unit)?=null):TextView{
         val row=box(true)
         val badge=box()
         badge.background=rounded(0xc5ffffff.toInt(),0x80e9f7ff.toInt(),r=17)
@@ -193,16 +198,19 @@ class MainActivity:Activity(){
         val words=box()
         words.setPadding(dp(13),0,dp(8),0)
         words.place(text(s,16,true))
-        if(small.isNotEmpty()) words.place(text(small,13,false,muted),top=5)
+        val subtitle=text(small,13,false,muted)
+        if(small.isNotEmpty()) words.place(subtitle,top=5)
         row.place(words,0,WRAP,0,1f)
         if(click!=null){
             row.place(Glyph(this@MainActivity,"更多",muted),19,19)
             row.touch(click)
         }
         place(row)
+        return subtitle
     }
     private fun render(loading:String=""){
         if(isDestroyed)return
+        updateStatus=null
         ui.removeCallbacks(tick)
         clockText=null
         surface.removeAllViews()
@@ -219,7 +227,7 @@ class MainActivity:Activity(){
         val head=box(true)
         if(tab==0) {
             head.place(ImageView(this).apply{setImageResource(R.drawable.icon);background=rounded(Color.WHITE,Color.WHITE,r=11);clipToOutline=true},33,33)
-            head.place(text("  fuckpgsh",23,true).apply{letterSpacing=-.035f},0,WRAP,0,1f)
+            head.place(text("  "+getString(R.string.app_name),23,true).apply{letterSpacing=-.035f},0,WRAP,0,1f)
             val login=box(true)
             login.background=Lens(login,23)
             login.place(Glyph(this,"我的",blue),17,17)
@@ -288,11 +296,66 @@ class MainActivity:Activity(){
         }
         section("关于")
         card(0){
-            line("fuckpgsh   "+BuildConfig.VERSION_NAME,getString(R.string.about_motto),"关于"){
+            line(getString(R.string.about_title,getString(R.string.app_name)),getString(R.string.about_motto),"关于"){
                 startActivity(Intent(this@MainActivity,AboutActivity::class.java))
             }
+            place(View(this@MainActivity),h=18)
+            updateStatus=line("检查更新",updateSummary(),"刷新"){
+                available?.let { showRelease(it) } ?: checkVersion(true)
+            }
+            place(View(this@MainActivity),h=18)
+            line("GitHub 仓库",REPOSITORY,"开源"){openPage(PROJECT_URL)}
         }
+        val elapsed=lastCheck?.let { SystemClock.elapsedRealtime()-it } ?: Long.MAX_VALUE
+        if(pending==null && elapsed>=6*60*60*1000L)checkVersion(false)
         if(token.isNotEmpty()) content.button("退出登录",primary=false){logout()}
+    }
+    private fun updateSummary()=available?.let { "发现新版本 ${it.tag}，点击查看" }
+        ?: "当前版本 v${BuildConfig.VERSION_NAME}"
+
+    private fun checkVersion(manual:Boolean){
+        if(manual){
+            sheet("检查更新","正在从 GitHub 获取最新版本…"){}
+            updateDialog=dialog
+        }
+        if(checking)return
+        checking=true
+        lastCheck=SystemClock.elapsedRealtime()
+        // Keep GitHub traffic independent of the single-threaded order queue.
+        kotlin.concurrent.thread(name="github-release"){
+            val release=try { latestRelease() } catch(_:Exception) { null }
+            runOnUiThread {
+                if(isDestroyed || isFinishing)return@runOnUiThread
+                checking=false
+                if(release!=null)available=release.takeIf { it.newerThan(BuildConfig.VERSION_NAME) }
+                updateStatus?.text=updateSummary()
+                val waiting=updateDialog
+                updateDialog=null
+                if(waiting==null || waiting!==dialog || !waiting.isShowing)return@runOnUiThread
+                if(!active){close();return@runOnUiThread}
+                showRelease(release)
+            }
+        }
+    }
+    private fun showRelease(release:Release?){
+        if(release==null){
+            sheet("暂时无法检查更新","未能从 GitHub 获取版本信息，请稍后重试或直接查看发布页。"){
+                button("重新检查"){checkVersion(true)}
+                button("打开发布页",primary=false){openPage(LATEST_PAGE)}
+            }
+        }else if(release.newerThan(BuildConfig.VERSION_NAME)){
+            val apk=release.download
+            val hint=if(apk==null)"请前往 GitHub 发布页查看安装包。" else "下载后请打开 APK，按系统提示安装。"
+            sheet("发现新版本 ${release.tag}","当前版本 v${BuildConfig.VERSION_NAME}\n$hint"){
+                if(apk!=null)button("下载 APK"){openPage(apk)}
+                button("查看发布说明",primary=apk==null){openPage(release.page)}
+                button("重新检查",primary=false){checkVersion(true)}
+            }
+        }else{
+            sheet("暂无新版本","当前版本 v${BuildConfig.VERSION_NAME}\nGitHub 最新版本 ${release.tag}"){
+                button("查看发布说明"){openPage(release.page)}
+            }
+        }
     }
     private fun history(){
         pending?.let{pendingPanel(it)}

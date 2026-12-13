@@ -1,7 +1,7 @@
 package cn.dmtx.fuckpgsh
 
 import android.app.Activity
-
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
@@ -87,7 +87,8 @@ class AboutActivity : Activity() {
         back.isFocusable = true
         back.setOnClickListener { finish() }
         bar.add(back, 48, 48)
-        val heading = "关于 fuckpgsh"
+        val notices = intent.getBooleanExtra("notices", false)
+        val heading = if (notices) "第三方开源许可" else getString(R.string.about_title, getString(R.string.app_name))
         title = heading
         bar.add(label(heading, 18, 680, ink, true).apply { isAccessibilityHeading = true }, 0, AUTO, weight = 1f)
         bar.add(View(this), 48, 1)
@@ -100,8 +101,41 @@ class AboutActivity : Activity() {
         body.setPadding(dp(20), dp(2), dp(20), dp(32))
         scroll.addView(body, FrameLayout.LayoutParams(FULL, AUTO))
         column.add(scroll, FULL, 0, weight = 1f)
-        showAbout(body)
+        if (notices) showNotices(body) else showAbout(body)
         setContentView(root)
+    }
+
+    private fun LinearLayout.link(name: String, action: () -> Unit) {
+        val row = stack(true)
+        row.minimumHeight = dp(48)
+        row.add(label(name, 15, 650, blue), 0, AUTO, weight = 1f)
+        row.add(Glyph(this@AboutActivity, "更多", blue), 18, 18)
+        row.isFocusable = true
+        row.setOnClickListener { action() }
+        add(row, gap = 4)
+    }
+
+    private fun showNotices(body: LinearLayout) = with(body) {
+        card("第三方组件", "开源") {
+            paragraph(R.string.about_libraries)
+            link("ZXing Core 3.5.3") { openPage("https://github.com/zxing/zxing") }
+            add(label("Copyright ZXing authors", 13, color = muted))
+            link("Kotlin 标准库 2.2.10") { openPage("https://github.com/JetBrains/kotlin") }
+            link("JetBrains Annotations 13.0") { openPage("https://github.com/JetBrains/java-annotations") }
+        }
+        card("Apache License 2.0", "声明") {
+            val license = assets.open("Zxing.txt").bufferedReader().use {
+                it.readLine() // ZXing attribution is displayed in the component list.
+                it.readText().trim()
+            }
+            val paragraphs = license.split(Regex("""\n\s*\n"""))
+            for (p in paragraphs) {
+                add(label(p.replace(Regex("""\s+"""), " "), 14, color = ink).apply {
+                    setLineSpacing(0f, 1.25f)
+                    setTextIsSelectable(true)
+                }, gap = 12)
+            }
+        }
     }
 
     private fun showAbout(body: LinearLayout) = with(body) {
@@ -118,6 +152,11 @@ class AboutActivity : Activity() {
         card("免费与开源", "开源") {
             paragraph(R.string.about_free)
             paragraph(R.string.about_source)
+            link("GitHub · $REPOSITORY") { openPage(PROJECT_URL) }
+            link("项目许可 · MIT") { openPage("$PROJECT_URL/blob/main/LICENSE") }
+            link("第三方开源许可") {
+                startActivity(Intent(this@AboutActivity, AboutActivity::class.java).putExtra("notices", true))
+            }
         }
         card("免责声明", "声明") {
             paragraph(R.string.about_independent)

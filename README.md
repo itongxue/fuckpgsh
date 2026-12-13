@@ -1,4 +1,4 @@
-# fuckpgsh
+# FuckPGSH
 
 **我只是想洗个澡。**
 
@@ -7,6 +7,14 @@
 一款免费、无广告的 Android 校园洗浴客户端。支持扫码、最近设备、收藏、解锁计时和订单核对。项目采用 [MIT 许可证](LICENSE)。
 
 第三方 Android 洗浴客户端。应用 ID 为 `cn.dmtx.fuckpgsh`，最低 Android 14（API 34），目标 API 37。仅声明联网和相机权限。
+
+## 下载与更新
+
+[下载最新版 APK](https://github.com/maobenda/fuckpgsh/releases/latest) · [GitHub 仓库](https://github.com/maobenda/fuckpgsh)
+
+从 v0.1.6 起，打开「我的」时会静默检查 GitHub 正式版，同一次运行中自动检查间隔为 6 小时。也可以点「检查更新」手动查询。检查时不会向 GitHub 发送登录凭证、设备编号或订单。点击下载后，请打开 APK 按系统提示安装。
+
+发布时使用 `v主版本.次版本.修订号` 标签和对应的 `fuckpgsh-主版本.次版本.修订号.apk`，例如 `v0.1.6` 与 `fuckpgsh-0.1.6.apk`。若没有匹配的安装包，应用会提供发布页链接。
 
 ## 当前验证范围
 
@@ -35,10 +43,15 @@ Windows PowerShell
 ## 代码导览
 
 - MainActivity.kt 包含页面、登录、设备确认和订单恢复逻辑
-- AboutActivity.kt 负责关于页，文案位于 app/src/main/res/values/about.xml
+- AboutActivity.kt 负责关于页与第三方开源许可，文案位于 app/src/main/res/values/about.xml
+- Updates.kt 与 ReleaseTest.kt 负责 GitHub 版本检查、安装包匹配与测试
 - Glass.kt 包含液态玻璃着色器、矢量水滴与图标
 - ScanActivity.kt 和 Codes.kt 负责相机、相册及二维码识别
 - Service.kt 负责本机加密和 HTTPS 通信
 - Rules.kt 和 ClientTest.kt 包含订单匹配、状态与金额判定及测试
 
-工程采用原生 Kotlin Views。使用 ZXing Core 3.5.3，Apache 2.0 许可见 app/src/main/assets/Zxing.txt。设备流程参考 https://github.com/wzs0512/qiekj-android 与 https://github.com/xiyuchengxu/jianxi 。本工程没有包含这两个仓库或其签名材料。
+## 开源许可
+
+项目源码采用 [MIT 许可](LICENSE)。[ZXing Core 3.5.3](https://github.com/zxing/zxing)、[Kotlin 标准库 2.2.10](https://github.com/JetBrains/kotlin) 和 [JetBrains Annotations 13.0](https://github.com/JetBrains/java-annotations) 采用 [Apache License 2.0](app/src/main/assets/Zxing.txt)。应用内可在「我的 → 关于 FuckPGSH → 第三方开源许可」离线阅读。
+
+设备流程参考 [qiekj-android](https://github.com/wzs0512/qiekj-android) 和 [Jianxi](https://github.com/xiyuchengxu/jianxi)。本工程没有包含这两个仓库或其签名材料。

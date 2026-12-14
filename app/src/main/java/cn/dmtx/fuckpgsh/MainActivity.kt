@@ -18,6 +18,7 @@ import java.util.concurrent.Executors
 
 private const val MATCH=-1
 private const val WRAP=-2
+private const val READ_TERMS=21
 private val jobs=Executors.newSingleThreadExecutor()
 
 class MainActivity:Activity(){
@@ -26,6 +27,7 @@ class MainActivity:Activity(){
     private var state=JSONObject()
     private val token get()=state.field("session")
     private val expired get()=state.has("reauth")
+    private val needsAlipaySetup get()=state.optBoolean("needsAlipaySetup")
     private var promptLogin=false
     private var recentError=""
     private var checkingAccount=false
@@ -36,6 +38,7 @@ class MainActivity:Activity(){
     private val favorites get()=state.optJSONObject("favorites") ?: JSONObject()
     private lateinit var root:FrameLayout
     private lateinit var surface:FrameLayout
+    private lateinit var dialogShade:View
     private lateinit var pages:GlassScene
     private lateinit var navigation:LiquidTabs
     private lateinit var content:LinearLayout
@@ -79,11 +82,26 @@ class MainActivity:Activity(){
     }
     override fun onCreate(s:Bundle?){
         super.onCreate(s)
+        if(!TermsConsent.accepted(this)){
+            if(s?.getBoolean("awaitingTerms")!=true){
+                startActivityForResult(Intent(this,TermsActivity::class.java),READ_TERMS)
+            }
+            return
+        }
+        initializeMain(s)
+    }
+    private fun initializeMain(s:Bundle?){
         window.setDecorFitsSystemWindows(false)
         root=FrameLayout(this)
         root.setBackgroundColor(pageColor)
         surface=FrameLayout(this)
         root.addView(surface)
+        dialogShade=View(this).apply {
+            setBackgroundColor(0x47000000)
+            visibility=View.GONE
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(dialogShade,FrameLayout.LayoutParams(MATCH,MATCH))
         setContentView(root)
         root.setOnApplyWindowInsetsListener { _,ins ->
             val b=ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -106,10 +124,12 @@ class MainActivity:Activity(){
     }
     override fun onSaveInstanceState(out:Bundle) {
         out.putInt("tab",tab)
+        out.putBoolean("awaitingTerms",!::root.isInitialized)
         super.onSaveInstanceState(out)
     }
     override fun onResume(){
         super.onResume()
+        if(!::root.isInitialized)return
         active=true
         if(!busy && !frozen) {
             runCatching { state=vault.load() }.onFailure { frozen=true }
@@ -161,7 +181,7 @@ class MainActivity:Activity(){
                     result.fold({list ->
                         save("recent",JSONArray(list.map{it.json()}))
                         recentError=""
-                    },{ recentError=(it as? Notice)?.reason ?: "同步最近设备失败，请检查网络后刷新。" })
+                    },{ recentError=recentFailure(it) })
                     if(tab==0)render()
                     if(active && error==null)updateHistory()
                 } catch(_:Exception) { frozen=true;render() }
@@ -186,6 +206,12 @@ class MainActivity:Activity(){
                     result.fold({done(it)},{
                         if(it is Notice && it.expired && previous.isNotEmpty()){
                             expireSession(it,previous)
+                            return@fold
+                        }
+                        if(it is Notice && it.agreementRequired && previous.isNotEmpty() && token==previous){
+                            save("needsAlipaySetup",true)
+                            render()
+                            if(active)signingHelp(it.reason)
                             return@fold
                         }
                         if(failed!=null){ failed(it);return@fold }
@@ -353,9 +379,10 @@ class MainActivity:Activity(){
         }
         val (title,hint)=when {
             expired -> "登录已失效" to "请重新登录后使用"
+            needsAlipaySetup -> "待开通免密支付" to "在胖乖生活签约后重试"
             token.isEmpty() -> "未登录" to "扫码后可登录"
             checkingAccount -> "正在同步" to "正在核对登录状态"
-            recentError.isNotEmpty() -> "同步失败" to "请刷新最近设备"
+            recentError.isNotEmpty() -> "已登录" to "最近设备暂未同步"
             else -> "已就绪" to "暂无进行中的订单"
         }
         fields.place(text(title,23,true))
@@ -365,9 +392,18 @@ class MainActivity:Activity(){
             minimumWidth=dp(168)
             minimumHeight=dp(53)
             setPadding(dp(14),dp(9),dp(14),dp(9))
-            place(Glyph(this@MainActivity,if(expired)"我的" else "扫码",ink),23,23)
+            place(Glyph(this@MainActivity,when {
+                expired->"我的"
+                needsAlipaySetup->"声明"
+                else->"扫码"
+            },ink),23,23)
             place(View(this@MainActivity),9,1)
-            place(text(if(expired)"重新登录" else "扫码洗浴",17,false,ink,true),WRAP)
+            val action=when {
+                expired->"重新登录"
+                needsAlipaySetup->"去签约"
+                else->"扫码洗浴"
+            }
+            place(text(action,17,false,ink,true),WRAP)
             touch { if(expired)login() else scanner() }
         }
         fields.place(scan,WRAP,top=22)
@@ -387,7 +423,7 @@ class MainActivity:Activity(){
             if(token.isEmpty()){
                 line("登录后同步设备","使用胖乖生活账号","设备"){login()}
             }else if(recent.isEmpty() && recentError.isEmpty()){
-                line("暂无最近设备","扫码使用后会显示在这里","设备")
+                line("暂无最近设备","第一次使用可直接扫码","设备")
             }else{
                 val history=orders
                 recent.forEach { d ->
@@ -406,11 +442,11 @@ class MainActivity:Activity(){
                 }
             }
         }
-        section("最近订单")
+        section("本机最近订单")
         card(0){
             val last=orders.firstOrNull()
             if(last==null){
-                line("暂无订单","洗浴结束后可在这里查看","订单"){go(1)}
+                line("本机暂无订单","查看本机记录或前往胖乖生活","订单"){go(1)}
             }else{
                 val date=SimpleDateFormat("MM月dd日  HH:mm",Locale.CHINA).format(Date(last.optLong("time")))
                 val amount=last.field("amount")
@@ -426,6 +462,7 @@ class MainActivity:Activity(){
                 token.isEmpty() -> line("手机号登录","使用胖乖生活账号","我的"){ login() }
                 else -> line("已登录","登录凭证已在本机加密","我的"){ logout() }
             }
+            line("支付宝免密签约","在胖乖生活查看或开通","声明"){ signingHelp() }
         }
         if(!expired)favoriteSection()
         section("关于")
@@ -438,6 +475,7 @@ class MainActivity:Activity(){
             }
             line("GitHub 仓库",REPOSITORY,"开源"){openPage(PROJECT_URL)}
             line("问题反馈","邮箱、微信或 GitHub Issues","声明"){feedback()}
+            line("用户协议","查看已同意的协议","声明"){ startActivity(TermsActivity.review(this@MainActivity)) }
         }
         val elapsed=lastCheck?.let { SystemClock.elapsedRealtime()-it } ?: Long.MAX_VALUE
         if(pending==null && elapsed>=6*60*60*1000L)checkVersion(false)
@@ -465,6 +503,41 @@ class MainActivity:Activity(){
             line("微信 · 点击复制",wechat,"我的"){copy(wechat)}
             line("GitHub Issues","提交问题","开源"){openPage("$PROJECT_URL/issues/new")}
         }
+    }
+    private fun openOfficialApp(){
+        val launch=packageManager.getLaunchIntentForPackage("com.qiekj.user")
+        if(launch!=null){
+            try {
+                startActivity(launch)
+                return
+            }catch(_:android.content.ActivityNotFoundException){
+                // The package may have been removed after resolving the intent.
+            }catch(_:SecurityException){
+                // A device policy may prevent launching the app.
+            }
+        }
+        openPage("https://app.mi.com/details?id=com.qiekj.user")
+    }
+    private fun signingHelp(reason:String=""){
+        val guidance="用同一手机号登录胖乖生活，进入「我的 → 设置 → 免密设置」，选择支付宝。请在支付宝阅读并确认协议。已经开通的账号可在官方应用核对状态。"
+        val message=if(reason.isBlank())guidance else "$reason\n\n$guidance"
+        sheet("支付宝免密签约",message){
+            button("打开胖乖生活"){close();openOfficialApp()}
+            if(needsAlipaySetup && token.isNotEmpty()){
+                button("已在官方开通，允许重试",primary=false){
+                    close()
+                    val next=JSONObject(state.toString())
+                    next.remove("needsAlipaySetup")
+                    vault.save(next);state=next
+                    render()
+                }
+            }
+        }
+    }
+    private fun canAttemptWash():Boolean {
+        if(!needsAlipaySetup)return true
+        signingHelp("平台此前提示未开通支付宝免密支付，请先在官方应用完成签约。")
+        return false
     }
     private fun updateSummary()=available?.let { "发现新版本 ${it.tag}，点击查看" }
         ?: "当前版本 v${BuildConfig.VERSION_NAME}"
@@ -515,12 +588,15 @@ class MainActivity:Activity(){
     }
     private fun history(){
         pending?.let{pendingPanel(it)}
+        card(4){
+            line("查看官方订单","在胖乖生活查看该账号的历史订单","订单"){ openOfficialApp() }
+        }
         if(expired){
             if(pending==null)card {line("登录已失效","重新登录后查看订单","我的"){login()}}
             return
         }
         section("本机记录",if(orders.isNotEmpty() && pending==null)"刷新" else ""){updateHistory(true)}
-        if(orders.isEmpty()) card(1){line("暂无订单","洗浴结束后可在这里查看","订单")}
+        if(orders.isEmpty()) card(1){line("本机暂无订单","通过本应用完成的订单会保存在这里","订单")}
         orders.forEach { o ->
             val whenText=SimpleDateFormat("MM月dd日  HH:mm",Locale.CHINA).format(Date(o.optLong("time")))
             card(7){
@@ -557,15 +633,28 @@ class MainActivity:Activity(){
         b.body()
         sc.addView(b)
         dlg.setContentView(sc)
+        dlg.setOnDismissListener {
+            if(dialog===dlg){
+                dialog=null
+                dialogShade.visibility=View.GONE
+            }
+        }
         dlg.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
-            setDimAmount(.28f)
+            // Dim the page and the refractive bar in the same view hierarchy.
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         dlg.show()
+        dialogShade.visibility=View.VISIBLE
         dlg.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(32),dp(480)),WRAP)
     }
-    private fun close(){dialog?.dismiss();dialog=null}
+    private fun close(){
+        val previous=dialog
+        dialog=null
+        dialogShade.visibility=View.GONE
+        previous?.dismiss()
+    }
     private fun logout(){
         if(pending!=null){tip("请先核实进行中的订单");return}
         sheet("退出登录","退出将清除本机的登录凭证、设备、收藏和订单记录。"){
@@ -661,24 +750,46 @@ class MainActivity:Activity(){
     private fun refresh(){
         if(token.isEmpty()){login();return}
         task("正在同步最近设备",{api.recent()},failed={
-            recentError=(it as? Notice)?.reason ?: "同步最近设备失败，请检查网络后刷新。"
+            recentError=recentFailure(it)
             render()
+            updateHistory()
         }) { list ->
             recentError=""
             save("recent",JSONArray(list.map{it.json()}));render()
+            updateHistory()
         }
     }
-    private fun scanner(){startActivityForResult(Intent(this,ScanActivity::class.java),12)}
+    private fun recentFailure(error:Throwable)=when(error){
+        is Notice -> error.reason
+        is java.net.SocketTimeoutException -> "连接平台超时，请稍后重试。"
+        is java.io.IOException -> "暂时无法连接平台，请检查网络后重试。"
+        else -> "平台返回的设备数据无法读取，仍可扫码。"
+    }
+    private fun scanner(){
+        if(canAttemptWash())startActivityForResult(Intent(this,ScanActivity::class.java),12)
+    }
     @Deprecated("Platform result callback")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==READ_TERMS){
+            if(resultCode==RESULT_OK && TermsConsent.accepted(this)){
+                if(!::root.isInitialized)initializeMain(null)
+            }else finish()
+            return
+        }
+        if(!::root.isInitialized)return
         if(requestCode==12 && resultCode==RESULT_OK){
             val sn=data?.getStringExtra("sn") ?: return
             if(token.isEmpty()){ queued=sn;login() } else resolve(sn)
         }
     }
     private fun resolve(sn:String) {
-        task("正在核对扫码设备",{api.inspect(api.scan(sn))}) {render();confirm(it)}
+        if(!canAttemptWash())return
+        task("正在核对扫码设备",{api.inspect(api.scan(sn))}) {
+            render()
+            confirm(it)
+            updateHistory()
+        }
     }
     private fun choose(d:Device){
         if(token.isEmpty()){queued=null;login();return}
@@ -696,12 +807,13 @@ class MainActivity:Activity(){
     private fun confirm(r:Ready){
         if(!active || pending!=null){tip("请返回首页重新选择设备");return}
         val checkedAt=SystemClock.elapsedRealtime()
-        sheet("确认洗浴",r.device.site+"  "+r.device.name+"\n\n请在现场确认设备。继续会请求开通后付渠道并启动计费，费用按平台规则结算，可能触发已签约的免密扣款。结束时请长按设备结束键。"){
+        sheet("确认洗浴",r.device.site+"  "+r.device.name+"\n\n请在现场确认设备。继续会核对后付渠道并启动计费，可能触发已签约的免密扣款。结束时请长按设备结束键。"){
             button("确认并开始计费用水",top=20){
                 close()
                 if(SystemClock.elapsedRealtime()-checkedAt > 60000)tip("请重新核对设备") else startUse(r)
             }
             button(if(favorites.has(r.device.id)) "取消收藏" else "收藏设备","收藏",false){close();favorite(r.device)}
+            button("查看支付宝签约",primary=false){signingHelp()}
         }
     }
     private fun pendingPanel(o:JSONObject){
@@ -758,7 +870,7 @@ class MainActivity:Activity(){
         return copy
     }
     private fun startUse(r:Ready){
-        if(pending!=null || token.isEmpty())return
+        if(pending!=null || token.isEmpty() || !canAttemptWash())return
         tab=0
         task("正在检查设备与后付渠道",{api.prepare(r)}){
             if(!active){render();return@task}
@@ -879,7 +991,7 @@ class MainActivity:Activity(){
     private fun updateHistory(force:Boolean=false){
         if(frozen || busy || checkingAccount || token.isBlank() || pending!=null || (checkedHistory && !force))return
         val rows=orders.filter { it.field("orderNo").isNotEmpty() &&
-            (force || (it.field("orderId").isNotBlank() && (it.field("amount").isBlank() || !it.has("durationMs"))))
+            (force || it.field("amount").isBlank() || !it.has("durationMs"))
         }.take(if(force)8 else 3)
         if(rows.isEmpty())return
         checkedHistory=true

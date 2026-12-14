@@ -6,8 +6,8 @@ android {
         applicationId = "cn.dmtx.fuckpgsh"
         minSdk = 34
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 13
+        versionName = "0.1.12"
     }
     buildFeatures { buildConfig = true }
     buildTypes {

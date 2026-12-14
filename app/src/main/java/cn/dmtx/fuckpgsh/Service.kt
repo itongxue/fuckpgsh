@@ -78,16 +78,16 @@ class Platform(private val token:String="") {
             val http=con.responseCode
             if(http !in 200..299)PlatformError.check(path,token.isNotEmpty(),http)
             val result=JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-            PlatformError.check(path,token.isNotEmpty(),http,result.field("code"),
-                result.field("msg")+" "+result.field("message"))
+            val code=result.field("code")
+            val messages=listOf(result.field("msg"),result.field("message")).filter { it.isNotBlank() }
+            if(code !in setOf("0","200") && PlatformError.emptyHistoryResponse(path,http,code,messages))return JSONArray()
+            PlatformError.check(path,token.isNotEmpty(),http,code,messages.joinToString(" "))
             return result.opt("data") ?: JSONObject.NULL
         } finally { con.disconnect() }
     }
     fun sms(phone:String){ post("common/sms/sendCode","phone" to phone,"template" to "reg") }
     fun login(phone:String,code:String)=(post("user/reg","channel" to "android_app","phone" to phone,"verify" to code) as JSONObject).need("token")
-    fun recent()=(post("goods/latestUsed","categoryCode" to "5") as JSONArray).objects().map { o ->
-        Device(o.field("goodsId").ifEmpty{o.need("id")},o.need("goodsName"),o.field("shopName"))
-    }.distinctBy { it.id }
+    fun recent()=parseRecentDevices(post("goods/latestUsed","categoryCode" to "5"))
     fun scan(sn:String):Device {
         val info=post("goods/scan/v2","SN" to sn) as JSONObject
         if(info.field("jumpToAlipayFlag2") in listOf("1","true")) throw Notice("请使用支付宝扫描该设备")
@@ -140,4 +140,19 @@ class Platform(private val token:String="") {
         }
         return next
     }
+}
+
+internal fun parseRecentDevices(data:Any):List<Device> {
+    if(data===JSONObject.NULL || data=="" || (data is JSONObject && data.length()==0))return emptyList()
+    val records=data as? JSONArray ?: throw Notice("同步最近设备失败，平台返回了无法识别的设备列表。")
+    val devices=(0 until records.length()).mapNotNull { index ->
+        val row=records.optJSONObject(index) ?: return@mapNotNull null
+        val id=row.field("goodsId").ifBlank { row.field("id") }
+        if(id.isBlank())return@mapNotNull null
+        Device(id,row.field("goodsName").ifBlank { "淋浴设备" },row.field("shopName"))
+    }
+    if(devices.isEmpty() && records.length()>0){
+        throw Notice("同步最近设备失败，平台返回的设备缺少编号。")
+    }
+    return devices.distinctBy { it.id }
 }

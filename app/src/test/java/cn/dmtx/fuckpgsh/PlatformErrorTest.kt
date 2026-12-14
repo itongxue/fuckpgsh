@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlatformErrorTest {
+    @Test fun agreementPromptRequiresAnExplicitPaymentResponse() {
+        val path="payChannelRoute/addUserAfterPayChannel"
+        val required=error("2","支付宝未签约",path=path)
+        assertTrue(required.agreementRequired)
+        assertFalse(required.expired)
+        assertFalse(error("2","支付宝未签约").agreementRequired)
+        assertFalse(error("2","请求暂时失败",path=path).agreementRequired)
+        assertFalse(error("401","支付宝未签约",path=path).agreementRequired)
+    }
+    @Test fun explicitEmptyHistoryAppliesOnlyToRecentDevices() {
+        val path="goods/latestUsed"
+        val empty=listOf("暂无使用记录。")
+        assertTrue(PlatformError.emptyHistoryResponse(path,200,"2",empty))
+        assertFalse(PlatformError.emptyHistoryResponse(path,200,"401",empty))
+        assertFalse(PlatformError.emptyHistoryResponse(path,503,"2",empty))
+        assertFalse(PlatformError.emptyHistoryResponse(path,200,"2",empty+ "请重新登录"))
+        assertFalse(PlatformError.emptyHistoryResponse(path,200,"2",listOf("暂无数据")))
+        assertFalse(PlatformError.emptyHistoryResponse("goods/water/unlock",200,"2",empty))
+    }
+
     private fun error(code:String,msg:String="",http:Int=200,loggedIn:Boolean=true,
                       path:String="goods/latestUsed")=assertThrows(Notice::class.java) {
         PlatformError.check(path,loggedIn,http,code,msg)

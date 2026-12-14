@@ -45,6 +45,7 @@ uniform float lift;
 uniform float speed;
 uniform float shift;
 uniform float offsetY;
+layout(color) uniform half4 pageFill;
 
 float capsule(float2 v, float w, float h) {
     return length(float2(max(0.,abs(v.x)-(w-h)),v.y))-h;
@@ -53,7 +54,9 @@ float2 normalAt(float2 v, float w, float h) {
     return normalize(float2(v.x-clamp(v.x,h-w,w-h),v.y+.0001));
 }
 float3 frost(float2 q) {
-    float3 rgb = page.eval(q).rgb;
+    // Off-layer refraction samples are transparent. Composite over the page fill.
+    half4 backdrop = page.eval(q);
+    float3 rgb = backdrop.rgb + float3(pageFill.rgb)*(1.-backdrop.a);
     float g = dot(rgb,float3(.213,.715,.072));
     return mix(mix(float3(g),rgb,1.36),float3(1.),.48);
 }
@@ -113,7 +116,10 @@ internal class LiquidTabs(context: Context) : FrameLayout(context), Choreographe
     var onSelect: (Int) -> Unit = {}
     private val labels = LinearLayout(context)
     private val density = resources.displayMetrics.density
-    private val shader = RuntimeShader(OPTICS).apply { setFloatUniform("density",density) }
+    private val shader = RuntimeShader(OPTICS).apply {
+        setFloatUniform("density",density)
+        setColorUniform("pageFill",pageColor)
+    }
     private val blur = RenderEffect.createBlurEffect(5f*density,5f*density,Shader.TileMode.CLAMP)
     private val clock = Choreographer.getInstance()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop

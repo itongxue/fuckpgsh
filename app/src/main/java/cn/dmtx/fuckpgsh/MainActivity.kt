@@ -490,7 +490,7 @@ class MainActivity:Activity(){
         }
     }
     private fun feedback(){
-        val mail="mbd@maobenda.com"
+        val mail="mbd@dmtx.cn"
         val wechat="dmtx_cn"
         fun copy(value:String){
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("联系方式",value))

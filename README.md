@@ -18,7 +18,7 @@
 
 ## 问题反馈
 
-遇到问题可联系大毛同学，发邮件到 [mbd@maobenda.com](mailto:mbd@maobenda.com)、添加微信 `dmtx_cn`，或在 [GitHub Issues](https://github.com/maobenda/fuckpgsh/issues/new) 提交问题。请注明应用版本、出错步骤和错误码，隐去手机号、验证码、登录凭证和订单号。
+遇到问题可联系大毛同学，发邮件到 [mbd@dmtx.cn](mailto:mbd@dmtx.cn)、添加微信 `dmtx_cn`，或在 [GitHub Issues](https://github.com/maobenda/fuckpgsh/issues/new) 提交问题。请注明应用版本、出错步骤和错误码，隐去手机号、验证码、登录凭证和订单号。
 
 登录凭证只在本机加密保存。平台明确提示登录失效时，应用会移除旧凭证并提示重新登录。网络异常和限流不会清除凭证。如有进行中的洗浴，请先在设备上确认状态。
 

@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClientTest {
+    @Test fun masksOnlyValidPhoneNumbers() {
+        assertEquals("130***0000",Rules.maskPhone("13000000000"))
+        assertNull(Rules.maskPhone("1300000"))
+        assertNull(Rules.maskPhone("1300000x000"))
+    }
+
     @Test fun showerReceiptUsesPayPriceAndTimestamp() {
         assertEquals(Payment("已支付","1.20"),Rules.payment("2",null,"","1.20",true))
         assertEquals(Payment("已支付","0.50"),Rules.payment("2",null,"","0.5",true))

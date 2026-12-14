@@ -4,6 +4,10 @@ enum class SyncAction { WAIT, SETTLE, VERIFY }
 data class Payment(val label:String,val amount:String)
 
 object Rules {
+    private val phoneNumber=Regex("1[0-9]{10}")
+    internal fun maskPhone(phone:String):String? =
+        phone.takeIf(phoneNumber::matches)?.let { it.take(3)+"***"+it.takeLast(4) }
+
     // The recent-device filter "5" is distinct from the detail category.
     // Network shower controllers report "08"; retain support for "04".
     fun deviceProblem(category:String, bluetooth:String, payment:String):String? = when {

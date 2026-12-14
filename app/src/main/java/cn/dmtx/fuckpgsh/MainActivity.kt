@@ -26,6 +26,7 @@ class MainActivity:Activity(){
     private val vault by lazy { Vault(applicationContext) }
     private var state=JSONObject()
     private val token get()=state.field("session")
+    private val maskedPhone get()=state.field("maskedPhone")
     private val expired get()=state.has("reauth")
     private val needsAlipaySetup get()=state.optBoolean("needsAlipaySetup")
     private var promptLogin=false
@@ -460,7 +461,9 @@ class MainActivity:Activity(){
             when{
                 expired -> line("登录已失效","点此重新登录","我的"){ login() }
                 token.isEmpty() -> line("手机号登录","使用胖乖生活账号","我的"){ login() }
-                else -> line("已登录","登录凭证已在本机加密","我的"){ logout() }
+                maskedPhone.isNotBlank() -> line("已登录",maskedPhone,"我的"){ logout() }
+                state.field("owner").isNotBlank() -> line("已登录","点此补充手机号显示","我的"){ addPhoneDisplay() }
+                else -> line("已登录","重新登录后可显示手机号","我的"){ logout() }
             }
             line("支付宝免密签约","在胖乖生活查看或开通","声明"){ signingHelp() }
         }
@@ -664,6 +667,32 @@ class MainActivity:Activity(){
             }
         }
     }
+    private fun addPhoneDisplay(){
+        sheet("补充手机号","输入当前登录的手机号。本机核对后只保存脱敏号码。"){
+            val mobile=EditText(this@MainActivity).apply {
+                hint="当前账号的手机号"
+                inputType=InputType.TYPE_CLASS_PHONE
+                isSingleLine=true
+                importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            place(mobile,h=55,top=10)
+            button("确认"){
+                val number=mobile.text.toString().trim()
+                val display=Rules.maskPhone(number)
+                if(display==null){
+                    tip("请填写 11 位手机号")
+                    return@button
+                }
+                if(token.isEmpty() || state.field("owner")!=accountKey(number)){
+                    tip("这个号码与当前登录账号不一致")
+                    return@button
+                }
+                save("maskedPhone",display)
+                close()
+                render()
+            }
+        }
+    }
     private fun login(){
         promptLogin=false
         val warning=if(pending!=null)"\n请先核对机器是否在出水。重新登录后只恢复核对，不会重复启动。" else ""
@@ -697,7 +726,7 @@ class MainActivity:Activity(){
             }else null
             fun valid():Boolean {
                 val phone=mobile.text.toString()
-                if(!phone.matches(Regex("1[0-9]{10}"))){tip("请填写 11 位手机号");return false}
+                if(Rules.maskPhone(phone)==null){tip("请填写 11 位手机号");return false}
                 if(expired && owner.isNotEmpty() && owner!=accountKey(phone)){
                     tip("请使用原手机号恢复本机记录。");return false
                 }
@@ -729,7 +758,8 @@ class MainActivity:Activity(){
                 val phone=mobile.text.toString();val code=pin.text.toString()
                 close()
                 task("正在登录",{Platform().login(phone,code)}) {
-                    val next=JSONObject(state.toString()).put("session",it).put("owner",accountKey(phone))
+                    val next=JSONObject(state.toString()).put("session",it)
+                        .put("owner",accountKey(phone)).put("maskedPhone",Rules.maskPhone(phone))
                     if(expired)next.remove("recent")
                     next.remove("reauth")
                     vault.save(next);state=next;tab=0

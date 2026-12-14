@@ -146,11 +146,7 @@ class AboutActivity : Activity() {
         add(label(getString(R.string.about_motto), 25, 750, ink, true), gap = 4)
         add(label("v" + BuildConfig.VERSION_NAME, 14, 550, muted, true), gap = 5)
         card("开发初衷", "收藏") {
-            paragraph(R.string.about_reason)
-            paragraph(R.string.about_ads)
-            paragraph(R.string.about_why)
-            paragraph(R.string.about_simple)
-            paragraph(R.string.about_steps, true)
+            add(label(getString(R.string.about_steps), 16, 680, ink), gap = 12)
         }
         card("免费与开源", "开源") {
             paragraph(R.string.about_free)
@@ -172,8 +168,7 @@ class AboutActivity : Activity() {
             paragraph(R.string.about_handover)
             paragraph(R.string.about_goodbye)
         }
-        add(label(getString(R.string.about_wish), 16, 650, ink, true), gap = 30)
-        add(label(getString(R.string.about_signature), 14, 500, muted, true), gap = 10)
+        add(label(getString(R.string.about_signature), 14, 500, muted, true), gap = 24)
     }
 
 }

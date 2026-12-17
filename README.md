@@ -13,7 +13,7 @@
 
 ## 环境要求
 
-- macOS，Xcode 16 及以上（旧版 Xcode 用 `brew install xcodegen && xcodegen generate` 生成工程）
+- macOS，Xcode 16 及以上（旧版 Xcode 用 `brew install xcodegen && xcodegen -s build.yml generate` 生成工程）
 - iPhone，iOS 16.0 及以上
 - 免费 Apple ID 即可签名
 
@@ -74,7 +74,7 @@ Base：`https://userapi.qiekj.com/`，全部为 `POST x-www-form-urlencoded`。
 ```
 FuckPGSHiOS/
 ├─ FuckPGSH.xcodeproj/
-├─ project.yml             XcodeGen 备用配置
+├─ build.yml             XcodeGen 备用配置
 ├─ README.md
 └─ FuckPGSH/               Swift 源码与 Assets.xcassets
 ```

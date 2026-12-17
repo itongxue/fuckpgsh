@@ -1,24 +1,22 @@
-# FuckPGSH · 胖乖生活第三方客户端
+# FuckPGSH · 胖乖生活第三方ios版（苹果系统版）
 
-**FuckPGSH 是面向胖乖生活用户的非官方 Android 校园洗浴客户端。** 使用胖乖生活账号登录，即可扫码洗浴、查看最近使用的设备、收藏常用设备、记录解锁时长和核对订单。应用免费、无广告。
+**FuckPGSH 是面向胖乖生活用户的非官方 ios 手机客户端。** 使用胖乖生活账号登录，即可扫码洗浴、查看最近使用的设备、收藏常用设备。**我也只是想洗个澡。**
 
-**我只是想洗个澡。**
+## 说明
 
-本项目由个人独立开发，与胖乖生活及其运营方无隶属关系。设备服务、计费和订单由胖乖生活平台处理。
+1. 本项目由个人独立开发（由“大毛同学”的安卓版开发而来），与胖乖生活及其运营方无隶属关系。设备服务、计费和订单均由胖乖生活平台处理。
+2. 本软件基本功能与官方“胖乖生活” 一致，可理解为绿色、纯净、无广告版的胖乖生活！
+3. 本软件仅适用于ios系统（苹果系统），如果你是安卓用户可移步至 [胖乖生活第三方安卓版](https://github.com/maobenda/fuckpgsh/releases/latest)，查看并下载。
 
-应用使用 **Kotlin** 开发，最低支持 Android 14（API 34），目标 API 37。应用 ID 为 `cn.dmtx.fuckpgsh`，仅声明联网和相机权限。源码采用 [MIT 许可证](LICENSE)。
 
 ## 下载与更新
 
-[下载最新版 APK](https://github.com/maobenda/fuckpgsh/releases/latest) · [GitHub 仓库](https://github.com/maobenda/fuckpgsh)
+[下载最新版 APK](https://github.com/itongxu/fuckpgsh/releases/latest) · [GitHub 仓库](https://github.com/maobenda/fuckpgsh)
 
-从 v0.1.6 起，打开「我的」时会静默检查 GitHub 正式版，同一次运行中自动检查间隔为 6 小时。也可以点「检查更新」手动查询。检查时不会向 GitHub 发送登录凭证、设备编号或订单。点击下载后，请打开 APK 按系统提示安装。
-
-发布时使用 `v主版本.次版本.修订号` 标签和对应的 `fuckpgsh-主版本.次版本.修订号.apk`，例如 `v0.1.6` 与 `fuckpgsh-0.1.6.apk`。若没有匹配的安装包，应用会提供发布页链接。
 
 ## 问题反馈
 
-遇到问题可联系大毛同学，发邮件到 [mbd@dmtx.cn](mailto:mbd@dmtx.cn)、添加微信 `dmtx_cn`，或在 [GitHub Issues](https://github.com/maobenda/fuckpgsh/issues/new) 提交问题。请注明应用版本、出错步骤和错误码，隐去手机号、验证码、登录凭证和订单号。
+有问题可联系**小艾同学**，发邮件到 [jianphp@163.com](mailto:jianphp@163.com)或添加微信 `xtay_wvfp`，提交问题。请注明应用版本、出错步骤。
 
 登录凭证只在本机加密保存。平台明确提示登录失效时，应用会移除旧凭证并提示重新登录。网络异常和限流不会清除凭证。如有进行中的洗浴，请先在设备上确认状态。
 

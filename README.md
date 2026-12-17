@@ -42,21 +42,21 @@ Base：`https://userapi.qiekj.com/`，全部为 `POST x-www-form-urlencoded`。
 
 公共请求头：`timestamp`（毫秒）、`Version: 1.59.3`、`channel`、`phoneBrand: Apple`；登录后追加 `token`、`Authorization` 头，`token` 同时放入表单。
 
-| 功能    | 路径                                       |
-| ----- | ---------------------------------------- |
-| 发送验证码 | `common/sms/sendCode`                    |
-| 登录    | `user/reg`                               |
-| 最近设备  | `goods/latestUsed`                       |
-| 扫码解析  | `goods/scan/v2`                          |
-| 计费规格  | `goods/normal/skus`                      |
-| 设备详情  | `goods/normal/details`                   |
-| 风控    | `userIntegral/checkUserIsRisk`           |
-| 后付渠道  | `payChannelRoute/addUserAfterPayChannel` |
-| 位置校验  | `orderRisk/isCheckLocation`              |
-| 启动出水  | `goods/water/unlock`                     |
-| 同步状态  | `goods/water/sync`                       |
-| 生成账单  | `order/afterPay/creating`                |
-| 账单详情  | `order/detail`                           |
+| 功能 | 路径 |
+|---|---|
+| 发送验证码 | `common/sms/sendCode` |
+| 登录 | `user/reg` |
+| 最近设备 | `goods/latestUsed` |
+| 扫码解析 | `goods/scan/v2` |
+| 计费规格 | `goods/normal/skus` |
+| 设备详情 | `goods/normal/details` |
+| 风控 | `userIntegral/checkUserIsRisk` |
+| 后付渠道 | `payChannelRoute/addUserAfterPayChannel` |
+| 位置校验 | `orderRisk/isCheckLocation` |
+| 启动出水 | `goods/water/unlock` |
+| 同步状态 | `goods/water/sync` |
+| 生成账单 | `order/afterPay/creating` |
+| 账单详情 | `order/detail` |
 
 ## 代码导览
 
@@ -85,7 +85,7 @@ FuckPGSHiOS/
 
 ## 问题反馈
 
-有问题可联系 **小艾同学**，发邮件到 <jianphp@163.com> 或添加微信 `xtay_wvfp`，提交问题。请注明应用版本、出错步骤。
+有问题可联系 **小艾同学**，发邮件到 [jianphp@163.com](mailto:jianphp@163.com) 或添加微信 `xtay_wvfp`，提交问题。请注明应用版本、出错步骤。
 
 登录凭证只在本机加密保存。平台明确提示登录失效时，应用会移除旧凭证并提示重新登录。网络异常和限流不会清除凭证。如有进行中的洗浴，请先在设备上确认状态。
 

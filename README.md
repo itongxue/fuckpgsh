@@ -14,10 +14,23 @@
 ## 环境要求
 
 - macOS，Xcode 16 及以上（旧版 Xcode 用 `brew install xcodegen && xcodegen -s build.yml generate` 生成工程）
-- iPhone，iOS 16.0 及以上
+- iPhone，iOS 15.0 及以上
 - 免费 Apple ID 即可签名
 
-## 安装到 iPhone
+## 下载
+
+最新版：[点击此处](https://github.com/itongxue/fuckpgsh/releases/latest)
+
+
+## 安装
+
+#### 方法一
+
+1. 打开iPhone的开发者模式，安装“全能签”软件。
+
+2. 使用“全能签”，导入下载的ipa文件，进行签名并安装即可。
+
+#### 方法二
 
 1. 打开 `FuckPGSH.xcodeproj`。
 2. 在 TARGETS 中选择 `FuckPGSH` → Signing & Capabilities：勾选 **Automatically manage signing**，选择你的 Team。Bundle Identifier 冲突时改为 `cn.dmtx.fuckpgsh.ios.<你的名字>`（使用同一 Bundle ID 续签可保留本机数据）。
